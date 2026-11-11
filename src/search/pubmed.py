@@ -156,10 +156,12 @@ class PubMedSearcher:
         target_organism: list[str] = None,
         human_category: list[str] = None,
         cancer_tissues: list[str] = None,
+        keyword_combinations: list = None,
     ) -> str:
         """Build PubMed search query."""
         # Keyword part (OR)
-        keyword_query = " OR ".join([f'("{kw}"[Title/Abstract])' for kw in keywords])
+        from .keyword_match import pubmed_clause
+        keyword_query = pubmed_clause(keywords, keyword_combinations)
 
         # Journal part (OR). Some titles are indexed under a longer name than
         # the one people use ("Advanced Science"[Journal] matches nothing).
@@ -435,6 +437,7 @@ class PubMedSearcher:
         target_organism: list[str] = None,
         human_category: list[str] = None,
         cancer_tissues: list[str] = None,
+        keyword_combinations: list = None,
     ) -> list[Paper]:
         """
         Search PubMed for papers.
@@ -453,7 +456,8 @@ class PubMedSearcher:
         """
         query = self._build_query(
             keywords, journals, days_lookback,
-            target_organism, human_category, cancer_tissues
+            target_organism, human_category, cancer_tissues,
+            keyword_combinations,
         )
         print(f"[PubMed] Searching with query: {query[:100]}...")
 

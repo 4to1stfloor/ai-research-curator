@@ -13,6 +13,12 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+class KeywordCombination(BaseModel):
+    """A paper matches when every group in all_of has at least one word in it."""
+    name: str = ""
+    all_of: list[list[str]] = []
+
+
 class SearchConfig(BaseModel):
     """Search configuration."""
     sources: list[str] = ["pubmed", "rss", "biorxiv"]
@@ -24,6 +30,8 @@ class SearchConfig(BaseModel):
         "single-cell RNA-seq", "scRNA-seq",
         "machine learning", "deep learning"
     ]
+    # AND-combinations of word groups, OR'ed with `keywords` (see keyword_match.py)
+    keyword_combinations: list[KeywordCombination] = []
     target_organism: list[str] = ["human"]  # human, mouse, plant, bacteria, other_animal
     human_category: list[str] = ["cancer"]  # cancer, non-cancer
     cancer_tissues: list[str] = []  # lung, breast, colon, stomach, liver, etc. (empty = all)

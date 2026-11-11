@@ -267,10 +267,10 @@ class RSSFeedSearcher:
 
         return abstract.strip()
 
-    def _matches_keywords(self, paper: Paper, keywords: list[str]) -> bool:
-        """Check if paper matches any of the keywords."""
-        text = (paper.title + " " + paper.abstract).lower()
-        return any(kw.lower() in text for kw in keywords)
+    def _matches_keywords(self, paper: Paper, keywords: list[str], combinations=None) -> bool:
+        """Same rules as the PubMed query: whole-word phrases, `*` prefix, AND-combinations."""
+        from .keyword_match import text_matches
+        return text_matches(f"{paper.title} {paper.abstract}", keywords, combinations)
 
     def _fetch_feed(self, url: str, journal: str) -> Optional[feedparser.FeedParserDict]:
         """Fetch RSS feed with custom headers and error handling."""
@@ -314,7 +314,8 @@ class RSSFeedSearcher:
         keywords: list[str],
         journals: list[str],
         max_papers: int = 10,
-        days_lookback: int = 7
+        days_lookback: int = 7,
+        keyword_combinations: list = None,
     ) -> list[Paper]:
         """
         Search RSS feeds for papers.
@@ -376,7 +377,8 @@ class RSSFeedSearcher:
                 # If no date, include the paper (RSS feeds usually show recent papers)
 
                 # Check keywords
-                if keywords and not self._matches_keywords(paper, keywords):
+                if (keywords or keyword_combinations) and not self._matches_keywords(
+                        paper, keywords, keyword_combinations):
                     continue
 
                 papers.append(paper)

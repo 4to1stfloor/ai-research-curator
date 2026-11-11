@@ -90,21 +90,20 @@ search:
     # Proteomics
     - proteomics
 
-    # Drug Discovery (짧은 구문일수록 잘 걸립니다. PubMed는 제목/초록에서 문구 그대로 매칭)
-    - drug discovery
-    - drug target
-    - drug repurposing
-    - drug screening
-    - drug development
-    - small molecule
+    # AI 관련 키워드는 아래 keyword_combinations에 있습니다 (AI 단독으로는 걸리지 않음)
 
-    # AI in Biology
-    - machine learning
-    - deep learning
-    - artificial intelligence
-    - foundation model
-    - large language model
-    - neural network
+  # 조합 키워드: all_of의 모든 묶음에서 단어가 하나 이상 있어야 매칭 (묶음끼리 AND, 묶음 안은 OR)
+  # 위 keywords와는 OR 관계입니다. 끝에 *를 붙이면 앞부분 일치 (model* = model, models)
+  # 순수 AI 모델 논문이나 영상 진단 AI처럼 약물/생물학 단어가 없는 논문은 걸리지 않습니다.
+  keyword_combinations:
+    - name: AI drug discovery
+      all_of:
+        - [machine learning, deep learning, artificial intelligence, foundation model*, large language model*, neural network*, generative model*, transformer model*]
+        - [drug*, compound*, small molecule*, inhibitor*, therapeutic response*]
+    - name: AI in biology
+      all_of:
+        - [machine learning, deep learning, artificial intelligence, foundation model*, large language model*, neural network*, generative model*, transformer model*]
+        - [genom*, transcriptom*, proteom*, epigenom*, multi-omic*, omics, single-cell, single cell, gene, genes, genetic*, gene expression, gene regulat*, protein*, sequencing, mutation*, molecular, cell type*, cell state*, pathway*, antigen*, T cell receptor*, T-cell receptor*]
 
   # 가져올 최대 논문 수
   max_papers: 5

@@ -404,6 +404,21 @@ ai-research-curator/
 eLife, PLOS, BMC(Genome Biology 등)도 RSS 피드가 등록되어 있어 `journals`에 추가하면 쓸 수 있습니다.
 BMC 계열은 Springer가 RSS 요청을 봇 차단 페이지로 응답하므로 PubMed 검색으로만 수집됩니다.
 
+### 조합 키워드 (AND 조건)
+
+`keywords`는 하나만 맞아도 걸리는 OR 조건입니다. "AI를 신약개발에 적용한 논문"처럼 두 조건이 모두
+필요하면 `keyword_combinations`를 씁니다. 묶음끼리는 AND, 묶음 안의 단어끼리는 OR이고,
+끝에 `*`를 붙이면 앞부분 일치(`model*` = model, models)입니다.
+
+```yaml
+search:
+  keyword_combinations:
+    - name: AI drug discovery
+      all_of:
+        - [machine learning, deep learning, artificial intelligence, foundation model*]
+        - [drug*, compound*, small molecule*, inhibitor*]
+```
+
 ### 논문 선정 방식
 1. PubMed: 키워드(제목/초록) AND 저널 AND 최근 `days_lookback`일 AND 대상 생물/암/조직(MeSH)
 2. RSS: 같은 저널 피드에서 기간 내 + 키워드 매칭. PubMed에 등록된 글은 PubMed와 같은 MeSH 조건으로,
