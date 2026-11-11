@@ -12,7 +12,7 @@ from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
 from .config import load_config, resolve_path, AppConfig, EnvConfig
-from .models import Paper, ProcessedPaper, ProcessingInfo
+from .models import Paper, PaperSource, ProcessedPaper, ProcessingInfo
 from .search.pubmed import PubMedSearcher
 from .search.rss_feed import RSSFeedSearcher
 from .search.biorxiv import BioRxivSearcher
@@ -392,6 +392,22 @@ class PaperDigestPipeline:
             console.print(f"[yellow]Open access only: {len(open_access_papers)} papers[/yellow]")
             unique_papers = open_access_papers
 
+        # RSS candidates have not been through PubMed's organism/category/tissue
+        # filter. Hold them to the same rules before they compete on IF.
+        unique_papers = self._apply_target_filter_to_rss(unique_papers)
+
+        # Rank by journal impact factor (highest first, newest first within a
+        # journal) and keep the top max_papers. Previously the list order -
+        # PubMed newest-first, then RSS - decided, so RSS never got a slot.
+        from .search.journal_ranking import rank_by_impact_factor, build_if_table, impact_factor
+        unique_papers = rank_by_impact_factor(
+            unique_papers, self.config.search.journal_impact_factors
+        )
+        _if_table = build_if_table(self.config.search.journal_impact_factors)
+        unknown = sorted({p.journal for p in unique_papers if impact_factor(p.journal, _if_table) == 0.0})
+        if unknown:
+            console.print(f"[yellow]No impact factor on file (ranked last): {', '.join(unknown)}[/yellow]")
+
         # Page-span check (Crossref). Cell Press Previews/Commentaries are
         # labeled plain "Journal Article" everywhere, but they are 2-3 printed
         # pages. Checked lazily in rank order so we only query as many DOIs as
@@ -426,6 +442,88 @@ class PaperDigestPipeline:
             console.print(f"[yellow]Open access: {oa_count} | Abstract only: {non_oa_count}[/yellow]")
 
         return unique_papers
+
+    _CANCER_RE = re.compile(
+        r"cancer|tumou?r|carcinom|neoplas|oncolog|oncogen|leuka?emi|lymphoma|melanoma|"
+        r"gliom|glioblastom|sarcoma|myeloma|metasta|malignan|blastoma", re.I)
+    _HUMAN_RE = re.compile(
+        r"\bhuman|patient|clinical|cohort|participant|individuals|donor|\bpeople\b|"
+        r"\bwomen\b|\bmen\b|children|biops", re.I)
+    _NONHUMAN_RE = re.compile(
+        r"\bmice\b|\bmouse\b|murine|zebrafish|drosophila|\byeast\b|arabidopsis|"
+        r"elegans|\brats?\b|bacteri|\bplants?\b", re.I)
+    _TISSUE_WORDS = {
+        "lung": r"lung|pulmonar|nsclc|sclc", "breast": r"breast",
+        "colon": r"colon|colorectal|rectal|\bcrc\b", "stomach": r"gastric|stomach",
+        "liver": r"liver|hepat", "pancreas": r"pancrea|pdac", "prostate": r"prostat",
+        "brain": r"brain|gliom|glioblastom", "ovarian": r"ovar", "kidney": r"kidney|renal",
+        "skin": r"skin|melanoma|cutaneous", "leukemia": r"leuka?emi", "lymphoma": r"lymphoma",
+    }
+
+    def _apply_target_filter_to_rss(self, papers: list[Paper]) -> list[Paper]:
+        """Apply target_organism / human_category / cancer_tissues to RSS hits.
+
+        PubMed hits already satisfy these through MeSH in the query. For an
+        RSS hit, look it up in PubMed by DOI: if it has MeSH terms, ask PubMed
+        whether it matches the same clause (exact, with MeSH explosion). If it
+        is not indexed yet, fall back to a title/abstract word check. Also drops
+        RSS items PubMed types as non-research (reviews etc.) and fills in a
+        missing abstract from the PubMed record.
+        """
+        sc = self.config.search
+        clause = self.pubmed_searcher.filter_clause(
+            sc.target_organism, sc.human_category, sc.cancer_tissues)
+        rss = [p for p in papers if p.source == PaperSource.RSS]
+        if not rss:
+            return papers
+
+        records = self.pubmed_searcher.lookup_by_dois([p.doi.lower() for p in rss if p.doi])
+        indexed = [r["pmid"] for r in records.values() if r["has_mesh"] and r["pmid"]]
+        passing = self.pubmed_searcher.pmids_matching(indexed, clause) if clause else set(indexed)
+
+        non_research = {"review", "systematic review", "meta-analysis", "editorial", "comment",
+                        "letter", "news", "published erratum", "retraction of publication"}
+        kept, dropped = [], 0
+        for p in papers:
+            if p.source != PaperSource.RSS:
+                kept.append(p)
+                continue
+            rec = records.get((p.doi or "").lower())
+            if rec and rec["abstract"] and len(rec["abstract"]) > len(p.abstract or ""):
+                p.abstract = rec["abstract"]
+            if rec and any(t.lower() in non_research for t in rec["pub_types"]):
+                dropped += 1
+                continue
+            if rec and rec["has_mesh"]:
+                ok = rec["pmid"] in passing
+            else:
+                ok = self._text_matches_target(p)
+            if ok:
+                kept.append(p)
+            else:
+                dropped += 1
+        if dropped:
+            console.print(f"[yellow]RSS: dropped {dropped} papers outside target organism/category or non-research[/yellow]")
+        return kept
+
+    def _text_matches_target(self, p: Paper) -> bool:
+        sc = self.config.search
+        text = f"{p.title} {p.abstract or ''}"
+        orgs = set(sc.target_organism or [])
+        if orgs == {"human"} and self._NONHUMAN_RE.search(text) and not self._HUMAN_RE.search(text):
+            return False
+        if orgs and "human" in orgs and sc.human_category:
+            is_cancer = bool(self._CANCER_RE.search(text))
+            cats = set(sc.human_category)
+            if cats == {"cancer"} and not is_cancer:
+                return False
+            if cats == {"non-cancer"} and is_cancer:
+                return False
+        if sc.cancer_tissues and "cancer" in (sc.human_category or []):
+            pats = [self._TISSUE_WORDS[t] for t in sc.cancer_tissues if t in self._TISSUE_WORDS]
+            if pats and not re.search("|".join(pats), text, re.I):
+                return False
+        return True
 
     def _drop_non_research_pdfs(self, papers: list[Paper], max_papers: int) -> list[Paper]:
         """Remove papers whose PDF is labeled as a non-research piece; backfill."""

@@ -25,30 +25,49 @@ else
     echo "[PATH] CLAUDE_BIN_DIR not set, Claude CLI may not be available" >> "${LOG_FILE}"
 fi
 
-# Pull latest code from GitHub (stash any local changes first)
-# We stash data/ (paper_history.json), config/ (user-customized settings),
-# and src/ (in case anyone hand-edited code on this machine). Anything else
-# we leave alone — that way git pull --ff-only can always succeed.
+# Update code from GitHub.
+#
+# Two files belong to this machine, everything else follows GitHub exactly:
+#   config/config.yaml       - this user's journals, keywords, Slack on/off
+#   data/paper_history.json  - papers already sent (dedup)
+# (.env and data/papers/ are gitignored and never touched.)
+#
+# The old stash + `git pull --ff-only` approach failed every single week from
+# 2026-08 to 2026-11: a modified requirements.txt and two modules that existed
+# here untracked before upstream added them both blocked the fast-forward, and
+# the stash-pop conflict rule kept upstream's config over the user's. So:
+# save the two user files, hard-reset the tree to origin, put them back.
 cd "${SCRIPT_DIR}"
-echo "[Update] git pull..." >> "${LOG_FILE}"
+echo "[Update] checking GitHub for updates..." >> "${LOG_FILE}"
 OLD_HEAD=$(git rev-parse HEAD 2>/dev/null)
-STASHED=false
-if ! git diff --quiet HEAD -- data/ config/ src/ scripts/ 2>/dev/null; then
-    git stash push -m "cron-auto-stash" -- data/ config/ src/ scripts/ >> "${LOG_FILE}" 2>&1 && STASHED=true
-    echo "[Update] Stashed local changes (data/, config/, src/, scripts/)" >> "${LOG_FILE}"
-fi
-git pull --ff-only >> "${LOG_FILE}" 2>&1 || echo "[Update] git pull failed, using current version" >> "${LOG_FILE}"
-if [ "${STASHED}" = true ]; then
-    git stash pop >> "${LOG_FILE}" 2>&1 || {
-        # On conflict: data/ → remote (we accumulate history from many sources),
-        # config/ → local (user settings), src/ + scripts/ → remote (latest code)
-        echo "[Update] Stash pop conflict, resolving by category" >> "${LOG_FILE}"
-        git checkout --theirs data/ >> "${LOG_FILE}" 2>&1
-        git checkout --ours config/ >> "${LOG_FILE}" 2>&1
-        git checkout --theirs src/ scripts/ >> "${LOG_FILE}" 2>&1
-        git add -A data/ config/ src/ scripts/ >> "${LOG_FILE}" 2>&1
-        git stash drop >> "${LOG_FILE}" 2>&1
-    }
+BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+[ -z "${BRANCH}" ] || [ "${BRANCH}" = "HEAD" ] && BRANCH=main
+USER_FILES="config/config.yaml data/paper_history.json"
+if git fetch origin "${BRANCH}" >> "${LOG_FILE}" 2>&1; then
+    TARGET=$(git rev-parse "origin/${BRANCH}")
+    if [ "${OLD_HEAD}" != "${TARGET}" ]; then
+        KEEP_DIR=$(mktemp -d)
+        for f in ${USER_FILES}; do
+            if [ -f "${f}" ]; then
+                mkdir -p "${KEEP_DIR}/$(dirname "${f}")"
+                cp -p "${f}" "${KEEP_DIR}/${f}"
+            fi
+        done
+        # reset --hard also replaces untracked files that upstream now tracks.
+        if git reset --hard "${TARGET}" >> "${LOG_FILE}" 2>&1; then
+            echo "[Update] updated ${OLD_HEAD:0:7} -> ${TARGET:0:7}" >> "${LOG_FILE}"
+        else
+            echo "[Update] reset failed, using current version" >> "${LOG_FILE}"
+        fi
+        for f in ${USER_FILES}; do
+            [ -f "${KEEP_DIR}/${f}" ] && cp -p "${KEEP_DIR}/${f}" "${f}"
+        done
+        rm -rf "${KEEP_DIR}"
+    else
+        echo "[Update] already up to date (${OLD_HEAD:0:7})" >> "${LOG_FILE}"
+    fi
+else
+    echo "[Update] git fetch failed (offline?), using current version" >> "${LOG_FILE}"
 fi
 
 # Save new commits since previous run for changelog display in HTML report

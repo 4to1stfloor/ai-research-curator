@@ -11,7 +11,7 @@ search:
 
   # 검색할 저널 목록 (RSS 피드 지원 저널)
   journals:
-    # Nature journals (reliable RSS)
+    # Nature journals
     - Nature
     - Nature Methods
     - Nature Biotechnology
@@ -19,6 +19,8 @@ search:
     - Nature Communications
     - Nature Genetics
     - Nature Cell Biology
+    - Nature Machine Intelligence
+    - Experimental & Molecular Medicine   # EMM
 
     # Science journals
     - Science
@@ -31,20 +33,18 @@ search:
     - Cell Stem Cell
     - Molecular Cell
 
-    # BMC journals (open access)
-    - Genome Biology
-    - BMC Genomics
-    - BMC Bioinformatics
+    # Wiley
+    - Advanced Science
 
     # Oxford journals
     - Nucleic Acids Research
     - Bioinformatics
+    - Briefings in Bioinformatics   # BIB
 
-    # Open Access journals
-    - eLife
-    - PLOS Biology
-    - PLOS Genetics
-    - PLOS Computational Biology
+  # 후보 논문은 저널 Impact Factor 높은 순(같은 저널이면 최신순)으로 max_papers편을 고릅니다.
+  # 기본 IF 값은 src/search/journal_ranking.py에 있고, 여기서 저널별로 덮어쓸 수 있습니다.
+  # 예) journal_impact_factors: {"Cancer Cell": 56.1, "Nature": 50.0}
+  journal_impact_factors: {}
 
   # 대상 생물 필터 (MeSH term 기반)
   # human, mouse, plant, bacteria, other_animal 중 선택 (복수 가능)

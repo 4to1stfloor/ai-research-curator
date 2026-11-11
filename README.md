@@ -21,7 +21,7 @@
 ```
 ┌─────────────────────────────────────────────────────────┐
 │  📄 Paper Digest - 2026-03-10                           │
-│  논문 5편 · Nature Communications, eLife, Science ...   │
+│  논문 5편 · Nature Medicine, Cancer Cell, Science ...   │
 ├─────────────────────────────────────────────────────────┤
 │                                                         │
 │  ┌─ 1 ──────────────────────────────────────────────┐   │
@@ -394,14 +394,28 @@ ai-research-curator/
 
 ## 지원 저널
 
-### RSS 피드 지원 (Figure 추출 가능)
-- **Nature 계열**: Nature, Nature Methods, Nature Biotechnology, Nature Communications 등
+### 기본 저널 목록 (PubMed + RSS 동시 검색)
+- **Nature 계열**: Nature, Nature Methods, Nature Biotechnology, Nature Medicine, Nature Communications, Nature Genetics, Nature Cell Biology, Nature Machine Intelligence, Experimental & Molecular Medicine
 - **Science 계열**: Science, Science Advances
-- **Cell Press**: Cell, Cancer Cell, Cell Systems 등
-- **Open Access**: eLife, PLOS Biology, PLOS Computational Biology, Genome Biology 등
+- **Cell Press**: Cell, Cancer Cell, Cell Systems, Cell Stem Cell, Molecular Cell
+- **Wiley**: Advanced Science
+- **Oxford**: Nucleic Acids Research, Bioinformatics, Briefings in Bioinformatics
 
-### PubMed 검색
-- 모든 PubMed 인덱싱 저널
+eLife, PLOS, BMC(Genome Biology 등)도 RSS 피드가 등록되어 있어 `journals`에 추가하면 쓸 수 있습니다.
+BMC 계열은 Springer가 RSS 요청을 봇 차단 페이지로 응답하므로 PubMed 검색으로만 수집됩니다.
+
+### 논문 선정 방식
+1. PubMed: 키워드(제목/초록) AND 저널 AND 최근 `days_lookback`일 AND 대상 생물/암/조직(MeSH)
+2. RSS: 같은 저널 피드에서 기간 내 + 키워드 매칭. PubMed에 등록된 글은 PubMed와 같은 MeSH 조건으로,
+   아직 미등록이면 제목/초록 단어로 대상 생물/암 여부를 판정합니다.
+3. 이미 보낸 논문, 중복, 비연구 기사(Review, Comment, Preview 등, 3쪽 이하 기사 포함) 제외
+4. **저널 Impact Factor 높은 순**(같은 저널이면 최신순)으로 `max_papers`편 선정.
+   IF 기본값은 `src/search/journal_ranking.py`에 있고 config에서 덮어쓸 수 있습니다:
+
+```yaml
+search:
+  journal_impact_factors: {"Cancer Cell": 56.1}
+```
 
 ## FAQ
 

@@ -31,6 +31,9 @@ class SearchConfig(BaseModel):
     days_lookback: int = 7
     open_access_only: bool = False  # Only process open access papers (with PDFs)
     include_abstract_only: bool = True  # Include non-OA papers with abstract-only summary
+    # Override the built-in journal impact factors used to rank candidates
+    # (src/search/journal_ranking.py), e.g. {"Cancer Cell": 56.1}
+    journal_impact_factors: dict[str, float] = {}
 
 
 class ScheduleConfig(BaseModel):

@@ -63,6 +63,91 @@ class PubMedSearcher:
         "lymphoma": '"Lymphoma"[MeSH]',
     }
 
+    # Config journal name -> name PubMed's [Journal] field actually matches.
+    PUBMED_JOURNAL_ALIASES = {
+        "Advanced Science": "Adv Sci (Weinh)",
+    }
+
+    def filter_clause(
+        self,
+        target_organism: list[str] = None,
+        human_category: list[str] = None,
+        cancer_tissues: list[str] = None,
+    ) -> str:
+        """The organism / category / tissue part of the query, e.g.
+        ' AND ("Humans"[MeSH]) AND ("Neoplasms"[MeSH])'. Empty if unset."""
+        clause = ""
+        org = [self.ORGANISM_MESH[o] for o in (target_organism or []) if o in self.ORGANISM_MESH]
+        if org:
+            clause += f" AND ({' OR '.join(org)})"
+        if human_category and target_organism and "human" in target_organism:
+            cat = [self.HUMAN_CATEGORY_MESH[c] for c in human_category if c in self.HUMAN_CATEGORY_MESH]
+            if cat:
+                clause += f" AND ({' OR '.join(cat)})"
+        if cancer_tissues and human_category and "cancer" in human_category:
+            tis = [self.CANCER_TISSUE_MESH[t] for t in cancer_tissues if t in self.CANCER_TISSUE_MESH]
+            if tis:
+                clause += f" AND ({' OR '.join(tis)})"
+        return clause
+
+    def lookup_by_dois(self, dois: list[str]) -> dict:
+        """PubMed records for DOIs: {doi_lower: {pmid, has_mesh, pub_types, abstract}}.
+
+        Used to hold RSS candidates to the same organism/category rules as
+        PubMed hits. Missing DOIs are simply absent from the result.
+        """
+        out = {}
+        dois = [d for d in dict.fromkeys(dois) if d]
+        for i in range(0, len(dois), 40):
+            chunk = dois[i:i + 40]
+            term = " OR ".join(f'"{d}"[doi]' for d in chunk)
+            try:
+                pmids = self._esearch(term, max_results=200)
+                if not pmids:
+                    continue
+                params = {"db": "pubmed", "id": ",".join(pmids), "retmode": "xml"}
+                if self.email:
+                    params["email"] = self.email
+                r = self.session.get(EFETCH_URL, params=params, timeout=60)
+                r.raise_for_status()
+                root = ET.fromstring(r.content)
+            except Exception as e:
+                print(f"[PubMed] DOI lookup failed: {e}")
+                continue
+            for art in root.findall(".//PubmedArticle"):
+                doi = None
+                for aid in art.findall(".//ArticleIdList/ArticleId"):
+                    if aid.get("IdType") == "doi" and aid.text:
+                        doi = aid.text.strip().lower()
+                if not doi:
+                    continue
+                pmid = art.findtext(".//MedlineCitation/PMID")
+                abstract = " ".join("".join(a.itertext()) for a in art.findall(".//Abstract/AbstractText"))
+                out[doi] = {
+                    "pmid": pmid,
+                    "has_mesh": art.find(".//MeshHeadingList/MeshHeading") is not None,
+                    "pub_types": [t.text for t in art.findall(".//PublicationType") if t.text],
+                    "abstract": abstract.strip(),
+                }
+            time.sleep(0.4)
+        return out
+
+    def pmids_matching(self, pmids: list[str], clause: str) -> set:
+        """Subset of PMIDs that satisfy a filter clause (MeSH explosion done by PubMed)."""
+        if not pmids or not clause:
+            return set(pmids or [])
+        keep = set()
+        for i in range(0, len(pmids), 100):
+            chunk = pmids[i:i + 100]
+            term = "(" + " OR ".join(f"{p}[uid]" for p in chunk) + ")" + clause
+            try:
+                keep.update(self._esearch(term, max_results=len(chunk)))
+            except Exception as e:
+                print(f"[PubMed] filter check failed: {e}")
+                keep.update(chunk)  # cannot check -> do not drop
+            time.sleep(0.4)
+        return keep
+
     def _build_query(
         self,
         keywords: list[str],
@@ -76,49 +161,20 @@ class PubMedSearcher:
         # Keyword part (OR)
         keyword_query = " OR ".join([f'("{kw}"[Title/Abstract])' for kw in keywords])
 
-        # Journal part (OR)
-        journal_query = " OR ".join([f'("{j}"[Journal])' for j in journals])
+        # Journal part (OR). Some titles are indexed under a longer name than
+        # the one people use ("Advanced Science"[Journal] matches nothing).
+        journal_query = " OR ".join(
+            [f'("{self.PUBMED_JOURNAL_ALIASES.get(j, j)}"[Journal])' for j in journals]
+        )
 
         # Date part
         end_date = datetime.now()
         start_date = end_date - timedelta(days=days_lookback)
         date_query = f'{start_date.strftime("%Y/%m/%d")}:{end_date.strftime("%Y/%m/%d")}[Date - Publication]'
 
-        # Organism filter (MeSH)
-        organism_parts = []
-        if target_organism:
-            for org in target_organism:
-                mesh = self.ORGANISM_MESH.get(org)
-                if mesh:
-                    organism_parts.append(mesh)
-
-        # Human sub-category filter
-        category_parts = []
-        if human_category and target_organism and "human" in target_organism:
-            for cat in human_category:
-                mesh = self.HUMAN_CATEGORY_MESH.get(cat)
-                if mesh:
-                    category_parts.append(mesh)
-
-        # Cancer tissue filter
-        tissue_parts = []
-        if cancer_tissues and human_category and "cancer" in human_category:
-            for tissue in cancer_tissues:
-                mesh = self.CANCER_TISSUE_MESH.get(tissue)
-                if mesh:
-                    tissue_parts.append(mesh)
-
-        # Combine: (keywords) AND (journals) AND date AND [organism] AND [category] AND [tissue]
+        # Combine: (keywords) AND (journals) AND date AND [organism/category/tissue]
         query = f"({keyword_query}) AND ({journal_query}) AND ({date_query})"
-
-        if organism_parts:
-            query += f" AND ({' OR '.join(organism_parts)})"
-
-        if category_parts:
-            query += f" AND ({' OR '.join(category_parts)})"
-
-        if tissue_parts:
-            query += f" AND ({' OR '.join(tissue_parts)})"
+        query += self.filter_clause(target_organism, human_category, cancer_tissues)
 
         return query
 
@@ -278,6 +334,9 @@ class PubMedSearcher:
                     "frontiers in immunology", "frontiers in oncology",
                     "frontiers in genetics", "frontiers in cell and developmental biology",
                     "iscience", "heliyon", "embo molecular medicine",
+                    "experimental & molecular medicine",
+                    "advanced science (weinheim, baden-wurttemberg, germany)",
+                    "briefings in bioinformatics",
                 }
                 if journal.lower() in oa_journals:
                     is_open_access = True

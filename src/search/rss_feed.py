@@ -20,6 +20,11 @@ JOURNAL_RSS_FEEDS = {
     "Nature Communications": "https://www.nature.com/ncomms.rss",
     "Nature Genetics": "https://www.nature.com/ng.rss",
     "Nature Cell Biology": "https://www.nature.com/ncb.rss",
+    "Nature Machine Intelligence": "https://www.nature.com/natmachintell.rss",
+    "Experimental & Molecular Medicine": "https://www.nature.com/emm.rss",
+
+    # Wiley
+    "Advanced Science": "https://onlinelibrary.wiley.com/feed/21983844/most-recent",
 
     # Science journals
     "Science": "https://www.science.org/action/showFeed?type=etoc&feed=rss&jc=science",
@@ -49,6 +54,10 @@ JOURNAL_RSS_FEEDS = {
     "Bioinformatics": [
         "https://academic.oup.com/rss/site_5139/advanceAccess_3001.xml",
         "https://academic.oup.com/rss/site_5139/3001.xml",
+    ],
+    "Briefings in Bioinformatics": [
+        "https://academic.oup.com/rss/site_5143/advanceAccess_3005.xml",
+        "https://academic.oup.com/rss/site_5143/3005.xml",
     ],
 
     # PLOS journals (always open access)
@@ -143,6 +152,9 @@ class RSSFeedSearcher:
                 "eLife",
                 "Genome Biology", "BMC Genomics", "BMC Bioinformatics",
                 "Science Advances",  # Most articles are open access
+                "Experimental & Molecular Medicine",
+                "Advanced Science",
+                "Briefings in Bioinformatics",
             }
             is_open_access = journal in open_access_journals
 
@@ -208,6 +220,8 @@ class RSSFeedSearcher:
         # not fuse into "AbstractText" (OUP feeds); inline tags vanish.
         clean = re.sub(r'</?(?:p|div|h[1-6]|br|li|ul|ol|section|span class="[^"]*title[^"]*")[^>]*>', ' ', text, flags=re.I)
         clean = re.sub(r'<[^>]+>', '', clean)
+        import html as _html
+        clean = _html.unescape(clean)  # "Experimental &amp; Molecular Medicine"
         clean = re.sub(r'\s+', ' ', clean)
         return clean.strip()
 
@@ -218,7 +232,7 @@ class RSSFeedSearcher:
         # Remove common RSS metadata patterns
         # Pattern: "Journal Name, Published online: DD Month YYYY; doi:..."
         abstract = re.sub(
-            r'^[A-Za-z\s]+,\s*Published\s+online:\s*\d+\s+\w+\s+\d+;\s*doi:[^\s]+',
+            r'^[A-Za-z&\s]+,\s*Published\s+online:\s*\d+\s+\w+\s+\d+;\s*doi:[^\s]+',
             '',
             abstract
         )
@@ -241,6 +255,9 @@ class RSSFeedSearcher:
         # October 2026." in the description. That is not an abstract; leave it
         # empty so the processing step fetches the real one.
         if re.fullmatch(r'\s*Volume\s+\d+,\s*Issue\s+\d+,?[^.]{0,30}\.?\s*', abstract or ''):
+            return ""
+        # Wiley feeds: "Advanced Science, EarlyView." - also not an abstract.
+        if re.fullmatch(r'\s*(?:[^.]{0,80},\s*)?EarlyView\.?\s*', abstract or ''):
             return ""
 
         # Leading "Abstract" heading (OUP), plus Bioinformatics' first
