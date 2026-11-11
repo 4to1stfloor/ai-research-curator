@@ -79,29 +79,32 @@ search:
 
     # Cancer Biology
     - cancer genomics
-    - tumor microenvironment
     - tumor heterogeneity
     - drug resistance cancer
-    - immunotherapy
 
     # Cell Biology
     # - organoid
     # - stem cell differentiation
-    - lineage tracing
     - cell fate
 
-    # Proteomics & Metabolomics
+    # Proteomics
     - proteomics
-    - metabolomics
 
-    # Drug Discovery
-    - AI drug discovery
-    - drug target discovery
+    # Drug Discovery (짧은 구문일수록 잘 걸립니다. PubMed는 제목/초록에서 문구 그대로 매칭)
+    - drug discovery
+    - drug target
     - drug repurposing
+    - drug screening
+    - drug development
+    - small molecule
 
     # AI in Biology
-    - deep learning genomics
-    - machine learning biology
+    - machine learning
+    - deep learning
+    - artificial intelligence
+    - foundation model
+    - large language model
+    - neural network
 
   # 가져올 최대 논문 수
   max_papers: 5
