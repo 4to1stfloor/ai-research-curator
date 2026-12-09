@@ -682,7 +682,7 @@ FIGURE_EXPLANATION_PROMPT = """다음 논문의 Figure를 설명해주세요.
    - "denoising" (O) / "노이즈 제거" (X)
    - "UMAP", "clustering", "cell type" (O) / 한글 음역 (X)
 2. 논문 내용에 기반해서만 설명하세요. 없는 내용을 지어내지 마세요.
-3. 바로 "#### Figure 1:" 형식으로 시작하세요. 서론, 인사말, 메타 설명 절대 금지:
+3. 바로 첫 Figure의 제목 줄("#### Figure 1:" 형식)로 시작하세요. 서론, 인사말, 메타 설명 절대 금지:
    - "이 논문의 Figure를 설명하겠습니다" (X)
    - "Figure 파일이 아직 추출되지 않은 것 같습니다" (X)
    - "PDF에서 직접 Figure 내용을 확인했으므로" (X)
@@ -704,6 +704,13 @@ FIGURE_EXPLANATION_PROMPT = """다음 논문의 Figure를 설명해주세요.
 - Panel C: <Panel C 설명>
 ... (Legend에 있는 모든 Panel을 마지막까지 빠뜨리지 말고 나열. Panel K까지 있으면 K까지, 소문자면 소문자로.)
 ```
+
+**Figure 이름 규칙:** 제목 줄의 이름은 위 "Figure Legend (논문에서 추출)" 목록에 적힌 이름을 그대로 쓰세요.
+- 목록에 "Figure 3: ..."으로 적힌 것은 "#### Figure 3: <Figure 제목>"
+- 목록에 "Extended Data Figure 3: ..."으로 적힌 것은 "#### Extended Data Figure 3: <Figure 제목>"
+- 목록에 "Supplementary Figure 3: ..."으로 적힌 것은 "#### Supplementary Figure 3: <Figure 제목>"
+이름을 바꾸거나 번호를 새로 매기지 마세요. "Extended Data Figure 3"을 "Figure 3"으로 쓰면 안 됩니다.
+목록에 있는 Figure를 목록의 순서대로 하나도 빠뜨리지 말고 설명하세요.
 
 **원문 해석 필드는 절대 생략하면 안 됩니다.** 위에 제공된 "Figure Legend (논문에서 추출)" 텍스트에서 해당 Figure의 부분을 찾아 한국어로 풀어 써야 합니다.
 
@@ -752,6 +759,7 @@ class FigureExplanationGenerator:
         )
 
         import re
+        from ..paper.figure_labels import HEADING_NAME
         meta_patterns = [
             r'이미지를?\s*확인해야',
             r'이미지\s*파일.*경로',
@@ -764,14 +772,15 @@ class FigureExplanationGenerator:
         def _clean(raw: str) -> str:
             """Strip preamble; return "" unless the reply is real figure content.
 
-            A reply without a single "#### Figure N" heading is not a figure
+            A reply without a single "#### Figure N" heading (or "#### Extended
+            Data Figure N", when only those were asked for) is not a figure
             explanation - it is the model talking about the request. The report
             renders nothing from it, which is how papers #1 and #5 shipped with
             images and no text on 2026-09-23. Reject it so the retry runs.
             """
             if not raw or not raw.strip():
                 return ""
-            fig_match = re.search(r'#+\s*Figure\s*\d', raw)
+            fig_match = re.search(r'#+\s*' + HEADING_NAME, raw)
             if not fig_match:
                 return ""
             cleaned = raw[fig_match.start():]
@@ -828,14 +837,16 @@ class FigureExplanationGenerator:
             List of {"figure_num": str, "legend": str}
         """
         import re
+        from ..paper.figure_labels import LEGEND_LINE, figure_key
         legends = []
 
-        # Pattern for figure legends (e.g., "Figure 1.", "Fig. 1:", "Figure 1:")
-        pattern = r'(?:Figure|Fig\.?)\s*(\d+[A-Za-z]?)[\.:]\s*([^\n]+(?:\n(?![A-Z])[^\n]+)*)'
+        # Pattern for figure legends (e.g., "Figure 1.", "Fig. 1:", "Extended Data Fig. 1:").
+        # figure_num is a key: "1" for a main figure, "E1" for Extended Data, "S1" for Supplementary.
+        pattern = LEGEND_LINE + r'([^\n]+(?:\n(?![A-Z])[^\n]+)*)'
         matches = re.finditer(pattern, text, re.IGNORECASE)
 
         for match in matches:
-            fig_num = match.group(1)
+            fig_num = figure_key(match.group(1))
             legend = match.group(2).strip()
             # Clean up legend text
             legend = re.sub(r'\s+', ' ', legend)

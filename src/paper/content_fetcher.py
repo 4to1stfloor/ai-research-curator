@@ -10,6 +10,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from ..models import Paper
+from .figure_labels import figure_key, figure_label, figure_sort_key
 
 
 class FigureFetcher:
@@ -170,11 +171,10 @@ class FigureFetcher:
                     caption_parts = [p for p in (title_text, caption_body) if p]
                     caption = " ".join(caption_parts)
 
-                    # Extract figure number from title first, then caption/element
-                    fig_num = str(i)
-                    fig_match = re.search(r'[Ff]ig(?:ure)?\.?\s*(\d+[A-Za-z]?)', title_text or caption or str(fig_elem))
-                    if fig_match:
-                        fig_num = fig_match.group(1)
+                    # Which figure this is, from the title first, then caption/element.
+                    # "Extended Data Fig. 3" is not "Fig. 3": figure_key tells them
+                    # apart ("E3" vs "3"), so neither is dropped as a duplicate.
+                    fig_num = figure_key(title_text or caption or str(fig_elem)) or str(i)
 
                     # Skip duplicate figure numbers
                     if fig_num in seen_fig_nums:
@@ -190,16 +190,20 @@ class FigureFetcher:
                         figures.append({
                             "figure_num": fig_num,
                             "path": str(filepath),
-                            "caption": caption[:3000],
+                            "caption": caption[:6000],
                             "url": img_src
                         })
-                        print(f"[PMC] Downloaded Figure {fig_num}")
+                        print(f"[PMC] Downloaded {figure_label(fig_num)}")
 
                     time.sleep(0.3)  # Rate limiting
 
                 except Exception as e:
                     print(f"[PMC] Error processing figure: {e}")
                     continue
+
+            # PMC places each Extended Data figure next to the main figure that
+            # cites it. Show main figures first, then Extended Data.
+            figures.sort(key=lambda f: figure_sort_key(f["figure_num"]))
 
         except Exception as e:
             print(f"[PMC] Error fetching from PMC: {e}")
@@ -269,11 +273,8 @@ class FigureFetcher:
                         caption_elem = fig_div.find('div', class_='fig-caption')
                         caption = caption_elem.get_text(strip=True) if caption_elem else ""
 
-                        # Extract figure number
-                        fig_num = str(i)
-                        fig_match = re.search(r'[Ff]ig(?:ure)?\.?\s*(\d+[A-Za-z]?)', caption or str(fig_div))
-                        if fig_match:
-                            fig_num = fig_match.group(1)
+                        # Which figure this is (main, Extended Data or Supplementary)
+                        fig_num = figure_key(caption or str(fig_div)) or str(i)
 
                         # Download figure
                         ext = Path(urlparse(img_src).path).suffix or '.jpg'
@@ -284,10 +285,10 @@ class FigureFetcher:
                             figures.append({
                                 "figure_num": fig_num,
                                 "path": str(filepath),
-                                "caption": caption[:3000],
+                                "caption": caption[:6000],
                                 "url": img_src
                             })
-                            print(f"[bioRxiv] Downloaded Figure {fig_num}")
+                            print(f"[bioRxiv] Downloaded {figure_label(fig_num)}")
 
                         time.sleep(0.3)
 
@@ -363,7 +364,7 @@ class FigureFetcher:
             seen_fig_nums = set()
             seen_urls = set()
 
-            for i, container in enumerate(figure_containers[:10], 1):  # Limit to 10 figures
+            for i, container in enumerate(figure_containers[:30], 1):  # Limit to 30 containers (main + Extended Data)
                 try:
                     img = container.find('img')
                     if not img:
@@ -400,11 +401,8 @@ class FigureFetcher:
                         caption_elem = container.find(['div', 'section'], class_=re.compile(r'caption', re.IGNORECASE))
                     caption = caption_elem.get_text(separator=' ', strip=True) if caption_elem else ""
 
-                    # Figure number
-                    fig_num = str(i)
-                    fig_match = re.search(r'[Ff]ig(?:ure)?\.?\s*(\d+[A-Za-z]?)', caption or img.get('alt', ''))
-                    if fig_match:
-                        fig_num = fig_match.group(1)
+                    # Which figure this is (main, Extended Data or Supplementary)
+                    fig_num = figure_key(caption or img.get('alt', '')) or str(i)
 
                     # Nature papers: landing-page figcaption only has the title, not panel-
                     # by-panel body. Fetch the dedicated /figures/N page which has the full
@@ -437,16 +435,18 @@ class FigureFetcher:
                         figures.append({
                             "figure_num": fig_num,
                             "path": str(filepath),
-                            "caption": caption[:3000],
+                            "caption": caption[:6000],
                             "url": img_src
                         })
-                        print(f"[DOI] Downloaded Figure {fig_num}")
+                        print(f"[DOI] Downloaded {figure_label(fig_num)}")
 
                     time.sleep(0.3)
 
                 except Exception as e:
                     print(f"[DOI] Error processing figure: {e}")
                     continue
+
+            figures.sort(key=lambda f: figure_sort_key(f["figure_num"]))
 
         except Exception as e:
             print(f"[DOI] Error: {e}")
@@ -1001,7 +1001,7 @@ class PaperContentFetcher:
                         figures.append({
                             "figure_num": fig_num,
                             "path": str(filepath),
-                            "caption": caption[:3000],
+                            "caption": caption[:6000],
                             "url": img_src_large
                         })
                         print(f"[PLOS] Downloaded Figure {fig_num}")
@@ -1105,7 +1105,7 @@ class PaperContentFetcher:
                     figures.append({
                         "figure_num": fig_num,
                         "path": str(filepath),
-                        "caption": caption[:3000],
+                        "caption": caption[:6000],
                         "url": img_url,
                     })
                     print(f"[eLife] Downloaded Figure {fig_num} (legend {len(caption)} chars)")
@@ -1234,7 +1234,7 @@ class PaperContentFetcher:
         legends = []
         for fig in figures:
             if fig.get('caption'):
-                legends.append(f"Figure {fig['figure_num']}: {fig['caption']}")
+                legends.append(f"{figure_label(fig['figure_num'])}: {fig['caption']}")
         return "\n\n".join(legends)
 
 

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Optional
 
 from ..models import Paper, ProcessedPaper
+from ..paper.figure_labels import figure_label
 
 
 PAPER_NOTE_TEMPLATE = """---
@@ -174,7 +175,9 @@ class ObsidianExporter:
         paper_figures_dir = self.figures_dir / self._sanitize_filename(paper_id)
         paper_figures_dir.mkdir(exist_ok=True)
 
-        for i, fig_item in enumerate(figures[:6], 1):
+        # Every fetched figure goes into the note. A cap of 6 here left a paper
+        # with 11 figures showing 6 images under 11 explanations (2026-12-09).
+        for i, fig_item in enumerate(figures[:40], 1):
             try:
                 # Handle both string paths and dict format from JinaContentFetcher
                 if isinstance(fig_item, dict):
@@ -196,7 +199,7 @@ class ObsidianExporter:
 
                     # Create relative path for Obsidian
                     rel_path = dst.relative_to(self.vault_path)
-                    lines.append(f"![[{rel_path}|Figure {fig_num}]]")
+                    lines.append(f"![[{rel_path}|{figure_label(fig_num)}]]")
                     lines.append("")
             except Exception as e:
                 print(f"Error copying figure: {e}")

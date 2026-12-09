@@ -21,6 +21,7 @@ from .paper.deduplication import DeduplicationChecker
 from .paper.downloader import PaperDownloader
 from .paper.parser import PDFParser
 from .paper.content_fetcher import PaperContentFetcher
+from .paper.figure_labels import figure_key, figure_label, figure_sort_key
 from .ai.llm_client import LLMClient
 from .ai.summarizer import PaperSummarizer, FigureExplanationGenerator
 from .ai.translator import AbstractTranslator
@@ -653,10 +654,12 @@ class PaperDigestPipeline:
                             figure_legends_text = content.get("figure_legends", "")
                             for legend in figure_legends_text.split("\n\n"):
                                 if legend.strip():
-                                    match = re.match(r'Figure\s+(\d+[A-Za-z]?):\s*(.+)', legend, re.DOTALL)
+                                    match = re.match(
+                                        r'((?:Extended Data |Supplementary )?Figure\s+S?\d+[A-Za-z]?):\s*(.+)',
+                                        legend, re.DOTALL)
                                     if match:
                                         figure_legends.append({
-                                            "figure_num": match.group(1),
+                                            "figure_num": figure_key(match.group(1)),
                                             "legend": match.group(2).strip()
                                         })
 
@@ -879,59 +882,8 @@ flowchart TD
                 if not has_figures and not body_legends:
                     continue
 
-                # Build legend_text with priority: PMC caption > body_text extraction
-                # PMC captions are full <figcaption> content (1000-3000 chars), much
-                # richer than the regex-extracted body legends. De-dup by figure_num.
-                legend_map = {}
-
-                # First pass: body text legends (fallback)
-                for l in body_legends:
-                    legend_map[str(l['figure_num'])] = l['legend']
-
-                # Second pass: PMC captions override (higher quality, longer)
-                for fig in pp.figures:
-                    if isinstance(fig, dict) and fig.get('caption'):
-                        fig_num = str(fig.get('figure_num', '?'))
-                        legend_map[fig_num] = fig['caption']
-
-                # Sort by figure number for stable ordering and join with clear separators
-                def _fig_sort_key(k):
-                    m = re.match(r'(\d+)([A-Za-z]?)', k)
-                    return (int(m.group(1)) if m else 999, m.group(2) if m else '')
-
-                legend_text = "\n\n---\n\n".join(
-                    f"Figure {num}: {text}"
-                    for num, text in sorted(legend_map.items(), key=lambda kv: _fig_sort_key(kv[0]))
-                )
-
-                # No legend → do NOT fabricate one. Skip entirely; the figure
-                # section will still render the images with just a title placeholder.
-                # (Previously we told the LLM to "guess based on the summary" which
-                # is exactly the kind of hallucination we want to avoid.)
-                if not legend_text.strip():
-                    if has_figures:
-                        console.print(
-                            f"[yellow]Skipping figure explanation for {pp.paper.title[:40]}: "
-                            f"no legend extracted from PMC/journal/body text[/yellow]"
-                        )
-                    continue
-
-                # Generate explanation
-                explanation = self.figure_explanation_generator.generate_explanation(
-                    pp.paper,
-                    pp.summary_korean,
-                    legend_text
-                )
-                if not explanation or not explanation.strip():
-                    # generate_explanation returns "" when the LLM replied with
-                    # meta-commentary instead of figure content. Don't store it
-                    # and don't log it as a success — the report would silently
-                    # show images with no text and this is the only place we'd
-                    # ever notice.
-                    console.print(
-                        f"[yellow]Figure explanation came back EMPTY for {pp.paper.title[:40]}... "
-                        f"(legend was {len(legend_text)} chars) — figures will render without text[/yellow]"
-                    )
+                explanation = self.explain_figures(pp.paper, pp.summary_korean, pp.figures, body_legends)
+                if not explanation:
                     continue
                 explanations[paper_id] = explanation
                 console.print(f"[green]Generated figure explanation for: {pp.paper.title[:40]}...[/green]")
@@ -940,6 +892,83 @@ flowchart TD
                 console.print(f"[yellow]Figure explanation error: {e}[/yellow]")
 
         return explanations
+
+    # Figures explained in one LLM call. A Nature paper can carry 5 main and 11
+    # Extended Data figures; one reply for all of them runs into the output limit.
+    FIGURES_PER_CALL = 8
+
+    def explain_figures(self, paper, summary: str, figures: list, body_legends: list) -> str:
+        """Explanation text for one paper's figures, or "" when there is nothing to explain.
+
+        Legends come from the fetched figures' captions (PMC/journal page: the full
+        <figcaption>, 1000-3000 chars) and, where a figure has none, from legends
+        found in the body text. Figures are identified by key ("3", "E3", "S3"), so
+        an Extended Data figure never takes the place of the main figure with the
+        same number.
+        """
+        fetched_keys = {
+            str(fig.get('figure_num', '?')) for fig in (figures or []) if isinstance(fig, dict)
+        }
+        legend_map = {}
+
+        # First pass: body text legends (fallback). An Extended Data or
+        # Supplementary legend is used only for a figure that was fetched: a
+        # mention in running text ("see Extended Data Fig. 3.") also matches the
+        # pattern and is not a legend.
+        for l in body_legends or []:
+            key = str(l['figure_num'])
+            if not key:
+                continue
+            if figure_sort_key(key)[0] != 0 and key not in fetched_keys:
+                continue
+            legend_map[key] = l['legend']
+
+        # Second pass: fetched captions override (higher quality, longer)
+        for fig in figures or []:
+            if isinstance(fig, dict) and fig.get('caption'):
+                legend_map[str(fig.get('figure_num', '?'))] = fig['caption']
+
+        # No legend → do NOT fabricate one. Skip entirely; the figure
+        # section will still render the images with just a title placeholder.
+        # (Previously we told the LLM to "guess based on the summary" which
+        # is exactly the kind of hallucination we want to avoid.)
+        if not legend_map:
+            if figures:
+                console.print(
+                    f"[yellow]Skipping figure explanation for {paper.title[:40]}: "
+                    f"no legend extracted from PMC/journal/body text[/yellow]"
+                )
+            return ""
+
+        # Main figures first, then Extended Data, then Supplementary; each kind
+        # in calls of at most FIGURES_PER_CALL figures.
+        items = sorted(legend_map.items(), key=lambda kv: figure_sort_key(kv[0]))
+        groups = []
+        for item in items:
+            kind = figure_sort_key(item[0])[0]
+            if groups and groups[-1][0] == kind and len(groups[-1][1]) < self.FIGURES_PER_CALL:
+                groups[-1][1].append(item)
+            else:
+                groups.append((kind, [item]))
+
+        parts = []
+        for _, group in groups:
+            legend_text = "\n\n---\n\n".join(f"{figure_label(num)}: {text}" for num, text in group)
+            part = self.figure_explanation_generator.generate_explanation(paper, summary, legend_text)
+            if part and part.strip():
+                parts.append(part.strip())
+            else:
+                # generate_explanation returns "" when the LLM replied with
+                # meta-commentary instead of figure content. Don't store it
+                # and don't log it as a success — the report would silently
+                # show images with no text and this is the only place we'd
+                # ever notice.
+                console.print(
+                    f"[yellow]Figure explanation came back EMPTY for {paper.title[:40]}... "
+                    f"({figure_label(group[0][0])} ~ {figure_label(group[-1][0])}, legend was "
+                    f"{len(legend_text)} chars) — these figures will render without text[/yellow]"
+                )
+        return "\n\n".join(parts)
 
     def _build_changelog(self) -> Optional[str]:
         """Build user-friendly changelog from pending commits saved by run_cron.sh."""

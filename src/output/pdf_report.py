@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 from ..models import Paper, ProcessedPaper
+from ..paper.figure_labels import HEADING_NAME, figure_key, figure_label
 
 
 HTML_TEMPLATE = """<!DOCTYPE html>
@@ -929,7 +930,7 @@ class PDFReportGenerator:
 
         # Build figure_num -> image_html map
         fig_image_html = {}
-        for fig_item in (figures or [])[:20]:
+        for fig_item in (figures or [])[:40]:
             try:
                 if isinstance(fig_item, dict):
                     fig_path = fig_item.get('path', '')
@@ -944,11 +945,12 @@ class PDFReportGenerator:
                 with open(fig_path, 'rb') as f:
                     img_data = base64.b64encode(f.read()).decode()
                 ext = Path(fig_path).suffix.lower()
-                mime = 'image/png' if ext == '.png' else 'image/jpeg' if ext in ['.jpg', '.jpeg'] else 'image/gif'
+                mime = ('image/png' if ext == '.png' else 'image/jpeg' if ext in ['.jpg', '.jpeg']
+                        else 'image/webp' if ext == '.webp' else 'image/gif')
 
                 fig_image_html[fig_num] = (
                     f'<div class="figure-image-wrap">'
-                    f'<img src="data:{mime};base64,{img_data}" alt="Figure {fig_num}" class="figure-img-large">'
+                    f'<img src="data:{mime};base64,{img_data}" alt="{figure_label(fig_num)}" class="figure-img-large">'
                     f'</div>'
                 )
             except Exception as e:
@@ -973,7 +975,7 @@ class PDFReportGenerator:
         for fig_num, image_html in fig_image_html.items():
             if fig_num not in seen_nums:
                 rendered.append(
-                    self._render_figure_block(image_html, f"Figure {fig_num}", "", "", "", "")
+                    self._render_figure_block(image_html, figure_label(fig_num), "", "", "", "")
                 )
 
         if not rendered:
@@ -1050,7 +1052,7 @@ class PDFReportGenerator:
         explanation = re.sub(r'(?:\n|^)실제 논문의.*', '', explanation, flags=re.DOTALL)
 
         parts = re.split(
-            r'(?:^|\n)(?:#{1,4}\s*)?(Figure\s*\d+(?:[A-Za-z]|[——-]figure\s+supplement\s+\d+\w?)?)\s*[:：]\s*',
+            r'(?:^|\n)(?:#{1,4}\s*)?(' + HEADING_NAME + r'(?:[A-Za-z]|[——-]figure\s+supplement\s+\d+\w?)?)\s*[:：]\s*',
             explanation,
         )
 
@@ -1060,8 +1062,8 @@ class PDFReportGenerator:
             fig_label = parts[i].strip()
             content = parts[i + 1].strip()
 
-            num_match = re.search(r'\d+[A-Za-z]?', fig_label)
-            fig_num = num_match.group(0) if num_match else ""
+            # Key of the figure ("3", "E3", "S3"), the same one its image carries
+            fig_num = figure_key(fig_label)
 
             legend_match = re.search(r'\*{0,2}원문\s*해석\*{0,2}\s*[:：]\s*', content)
             key_match = re.search(r'\*{0,2}핵심\s*내용\*{0,2}\s*[:：]\s*', content)

@@ -8,6 +8,7 @@ from typing import Optional
 import fitz  # PyMuPDF
 
 from ..models import Paper
+from .figure_labels import LEGEND_LINE, figure_key
 
 
 class PDFParser:
@@ -167,12 +168,14 @@ class PDFParser:
             Updated figures with captions
         """
         # Extract figure captions from text
-        caption_pattern = r'(?:Figure|Fig\.?)\s*(\d+[A-Za-z]?)[\.:]\s*([^\n]+(?:\n(?![A-Z\d])[^\n]+)*)'
+        # "Extended Data Fig. 3" gets the key "E3", so it no longer replaces the
+        # caption of main Figure 3.
+        caption_pattern = LEGEND_LINE + r'([^\n]+(?:\n(?![A-Z\d])[^\n]+)*)'
         matches = re.finditer(caption_pattern, text, re.IGNORECASE)
 
         captions = {}
         for match in matches:
-            fig_num = match.group(1)
+            fig_num = figure_key(match.group(1))
             caption = match.group(2).strip()
             # Clean up caption
             caption = re.sub(r'\s+', ' ', caption)
@@ -256,11 +259,11 @@ class PDFParser:
         legends = []
 
         # Pattern for figure legends (e.g., "Figure 1.", "Fig. 1:", "Figure 1:")
-        pattern = r'(?:Figure|Fig\.?)\s*(\d+[A-Za-z]?)[\.:]\s*([^\n]+(?:\n(?![A-Z\d])[^\n]+)*)'
+        pattern = LEGEND_LINE + r'([^\n]+(?:\n(?![A-Z\d])[^\n]+)*)'
         matches = re.finditer(pattern, text, re.IGNORECASE)
 
         for match in matches:
-            fig_num = match.group(1)
+            fig_num = figure_key(match.group(1))
             legend = match.group(2).strip()
             # Clean up legend text
             legend = re.sub(r'\s+', ' ', legend)
